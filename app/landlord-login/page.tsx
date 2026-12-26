@@ -139,7 +139,7 @@ export default function LandlordLoginPage() {
 
           <div className="border-t border-slate-200 pt-6">
             <p className="text-center text-sm text-slate-600">
-              Don't have an account?{" "}
+              Don&apos;t have an account?{" "}
               <a
                 href="/landlord-register"
                 className="text-blue-600 hover:text-blue-700 font-medium"

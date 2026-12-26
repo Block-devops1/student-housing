@@ -32,6 +32,13 @@ interface Application {
   createdAt: string;
 }
 
+interface LandlordData {
+  _id?: string;
+  name?: string;
+  email: string;
+  companyName?: string;
+}
+
 const amenityOptions = [
   "generator",
   "water supply",
@@ -45,7 +52,7 @@ const landlordStorageKey = "studentHousingLandlord";
 
 export default function LandlordDashboard() {
   const router = useRouter();
-  const [landlordData, setLandlordData] = useState<any>(null);
+  const [landlordData, setLandlordData] = useState<LandlordData | null>(null);
   const [properties, setProperties] = useState<Property[]>([]);
   const [applications, setApplications] = useState<Application[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -111,6 +118,11 @@ export default function LandlordDashboard() {
   const handleAddProperty = async (e: React.FormEvent) => {
     e.preventDefault();
     setStatusMessage(null);
+
+    if (!landlordData) {
+      setStatusMessage("Please sign in again before adding a property.");
+      return;
+    }
 
     // Validate before sending
     if (

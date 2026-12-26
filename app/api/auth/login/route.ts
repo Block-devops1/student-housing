@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ObjectId } from "mongodb";
 import { getMongoClient } from "@/lib/mongodb";
-import { verifyPassword, validatePasswordStrength } from "@/lib/password";
+import { verifyPassword } from "@/lib/password";
 import { createSession } from "@/lib/session";
 import { User } from "@/lib/types";
 
@@ -68,7 +68,8 @@ export async function POST(request: NextRequest) {
       );
 
     // Return user data (without password hash)
-    const { passwordHash, ...userWithoutPassword } = user;
+    const userWithoutPassword = { ...user };
+    delete userWithoutPassword.passwordHash;
 
     return NextResponse.json(
       {

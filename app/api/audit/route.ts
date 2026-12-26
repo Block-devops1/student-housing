@@ -5,13 +5,18 @@ import {
   verifyAgreementIntegrity,
   formatCourtDocument,
 } from "@/lib/auditTrail";
+import type { DecryptedAgreementRecord } from "@/lib/auditTrail";
+
+type VerifiedAgreementRecord = DecryptedAgreementRecord & {
+  integrityVerified: boolean;
+};
 
 // TODO: Add proper authentication here - verify admin token/API key
 function verifyAdminAccess(request: NextRequest): boolean {
   const adminKey = request.headers.get("x-admin-key");
-  const expectedKey = process.env.ADMIN_AUDIT_KEY || "change-me-in-production";
+  const expectedKey = process.env.ADMIN_AUDIT_KEY;
 
-  return adminKey === expectedKey;
+  return Boolean(expectedKey && adminKey === expectedKey);
 }
 
 export async function GET(request: NextRequest) {
@@ -35,7 +40,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    let records: any[] = [];
+    let records: DecryptedAgreementRecord[] = [];
 
     if (recordId) {
       const record = await retrieveAgreementRecord(recordId);
@@ -100,7 +105,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-function convertToCsv(records: any[]): string {
+function convertToCsv(records: VerifiedAgreementRecord[]): string {
   const headers = [
     "Record ID",
     "Email",

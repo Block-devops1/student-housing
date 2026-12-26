@@ -69,6 +69,8 @@ export default function Home() {
     }
 
     fetchProperties();
+  // Initial profile-based load runs once on mount.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleAmenity = (amenity: string) => {

@@ -32,20 +32,30 @@ export async function searchProperties(filters: {
   const query: Record<string, unknown> = { isActive: true };
 
   if (filters.city) {
-    query.$or = [
-      { "address.city": { $regex: filters.city, $options: "i" } },
-      { "address.state": { $regex: filters.city, $options: "i" } },
+    query.$and = [
+      ...(Array.isArray(query.$and) ? (query.$and as Record<string, unknown>[]) : []),
+      {
+        $or: [
+          { "address.city": { $regex: filters.city, $options: "i" } },
+          { "address.state": { $regex: filters.city, $options: "i" } },
+        ],
+      },
     ];
   }
 
   if (filters.query) {
     const textRegex = { $regex: filters.query, $options: "i" };
-    query.$or = [
-      { title: textRegex },
-      { description: textRegex },
-      { "address.city": textRegex },
-      { "address.state": textRegex },
-      { "address.street": textRegex },
+    query.$and = [
+      ...(Array.isArray(query.$and) ? (query.$and as Record<string, unknown>[]) : []),
+      {
+        $or: [
+          { title: textRegex },
+          { description: textRegex },
+          { "address.city": textRegex },
+          { "address.state": textRegex },
+          { "address.street": textRegex },
+        ],
+      },
     ];
   }
 

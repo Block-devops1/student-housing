@@ -81,6 +81,8 @@ export default function StudentProfilePage() {
     } catch (error) {
       console.error("Error loading saved profile:", error);
     }
+  // Initial saved-profile load runs once on mount.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleAmenity = (amenity: string) => {

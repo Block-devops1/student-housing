@@ -4,7 +4,10 @@ import { NextRequest } from 'next/server';
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const limit = parseInt(searchParams.get('limit') || '20');
+    const parsedLimit = Number.parseInt(searchParams.get('limit') || '20', 10);
+    const limit = Number.isFinite(parsedLimit)
+      ? Math.min(100, Math.max(1, parsedLimit))
+      : 20;
     const city = searchParams.get('city')?.trim() || undefined;
     const query = searchParams.get('query')?.trim() || undefined;
     const maxPrice = searchParams.has('maxPrice')

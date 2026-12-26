@@ -2,7 +2,15 @@ import { getMongoClient } from "./mongodb";
 import { decryptData, hashData } from "./encryption";
 import { AgreementRecord } from "./types";
 
-export async function retrieveAgreementRecord(recordId: string) {
+export type DecryptedAgreementRecord = Omit<AgreementRecord, "_id" | "email" | "name" | "ipAddress" | "userAgent"> & {
+  _id: string | import("mongodb").ObjectId;
+  email: string;
+  name: string;
+  ipAddress: string;
+  userAgent: string;
+};
+
+export async function retrieveAgreementRecord(recordId: string): Promise<DecryptedAgreementRecord | null> {
   try {
     const client = await getMongoClient();
     const db = client.db(process.env.MONGODB_DB);
@@ -37,7 +45,7 @@ export async function retrieveAgreementRecord(recordId: string) {
   }
 }
 
-export async function retrieveUserAgreements(email: string) {
+export async function retrieveUserAgreements(email: string): Promise<DecryptedAgreementRecord[]> {
   try {
     const client = await getMongoClient();
     const db = client.db(process.env.MONGODB_DB);
@@ -71,7 +79,7 @@ export async function retrieveUserAgreements(email: string) {
   }
 }
 
-export async function verifyAgreementIntegrity(record: any): Promise<boolean> {
+export async function verifyAgreementIntegrity(record: DecryptedAgreementRecord): Promise<boolean> {
   try {
     // Verify document hash hasn't been tampered with
     const expectedHash = hashData(
@@ -85,7 +93,7 @@ export async function verifyAgreementIntegrity(record: any): Promise<boolean> {
   }
 }
 
-export function formatCourtDocument(record: any): string {
+export function formatCourtDocument(record: DecryptedAgreementRecord & { integrityVerified?: boolean }): string {
   const verifiedStatus = "✓ Document integrity verified";
 
   return `
