@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getMongoClient } from "@/lib/mongodb";
 import { encryptData, hashData } from "@/lib/encryption";
 import { AgreementRecord } from "@/lib/types";
+import { getAuthenticatedSession, requireRole } from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
   try {
@@ -10,11 +11,13 @@ export async function POST(request: NextRequest) {
 
     // Validate input
     if (
-      !email ||
-      !name ||
+      typeof email !== "string" ||
+      !email.trim() ||
+      typeof name !== "string" ||
+      !name.trim() ||
       !userType ||
-      agreedToTerms === undefined ||
-      agreedToPrivacy === undefined
+      typeof agreedToTerms !== "boolean" ||
+      typeof agreedToPrivacy !== "boolean"
     ) {
       return NextResponse.json(
         { success: false, message: "Missing required fields" },
@@ -27,6 +30,16 @@ export async function POST(request: NextRequest) {
         { success: false, message: "Invalid user type" },
         { status: 400 },
       );
+    }
+
+    if (userType === "landlord") {
+      const session = await requireRole(request, "seller");
+      if (!session || session.email.toLowerCase() !== email.trim().toLowerCase()) {
+        return NextResponse.json(
+          { success: false, message: "Seller account access required" },
+          { status: 403 },
+        );
+      }
     }
 
     // Get IP and user agent from request
@@ -88,13 +101,21 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   try {
+    const session = await getAuthenticatedSession(request);
+    if (!session) {
+      return NextResponse.json(
+        { success: false, message: "Authentication required" },
+        { status: 401 },
+      );
+    }
+
     const { searchParams } = new URL(request.url);
     const email = searchParams.get("email");
 
-    if (!email) {
+    if (!email || email.trim().toLowerCase() !== session.email.toLowerCase()) {
       return NextResponse.json(
-        { success: false, message: "Email query parameter required" },
-        { status: 400 },
+        { success: false, message: "Agreement records are only available to their account owner" },
+        { status: 403 },
       );
     }
 

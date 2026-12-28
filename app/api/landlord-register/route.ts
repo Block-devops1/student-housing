@@ -2,18 +2,36 @@ import { NextRequest, NextResponse } from "next/server";
 import { getMongoClient } from "@/lib/mongodb";
 import { hashPassword, validatePasswordStrength } from "@/lib/password";
 import { createSession } from "@/lib/session";
+import { setSessionCookie } from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { name, email, phone, companyName, password, userType } = body;
+    const { name, email, phone, companyName, password } = body;
+    const role =
+      body.role ?? (body.userType === "student" ? "buyer" : "seller");
+    const userType = role === "seller" ? "landlord" : "student";
 
-    if (!name || !email || !password || userType !== "landlord") {
+    if (
+      (body.role !== undefined && !["buyer", "seller"].includes(body.role)) ||
+      (body.userType !== undefined &&
+        !["student", "landlord"].includes(body.userType)) ||
+      (body.userType !== undefined &&
+        body.userType !== (role === "seller" ? "landlord" : "student")) ||
+      !["buyer", "seller"].includes(role) ||
+      typeof name !== "string" ||
+      !name.trim() ||
+      typeof email !== "string" ||
+      !email.trim() ||
+      typeof password !== "string"
+    ) {
       return NextResponse.json(
-        { success: false, message: "Missing required landlord fields" },
+        { success: false, message: "Invalid account details" },
         { status: 400 },
       );
     }
+
+    const normalizedEmail = email.trim().toLowerCase();
 
     // Validate password strength
     const passwordValidation = validatePasswordStrength(password);
@@ -32,7 +50,14 @@ export async function POST(request: NextRequest) {
     const db = client.db(process.env.MONGODB_DB);
 
     // Check if email already exists
-    const existingUser = await db.collection("users").findOne({ email });
+    const existingUser = await db
+      .collection("users")
+      .findOne({
+        email: {
+          $regex: `^${normalizedEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+          $options: "i",
+        },
+      });
     if (existingUser) {
       return NextResponse.json(
         { success: false, message: "Email already registered" },
@@ -46,10 +71,10 @@ export async function POST(request: NextRequest) {
     // Create user with password hash
     const result = await db.collection("users").insertOne({
       name,
-      email,
+      email: normalizedEmail,
       phone: phone || "",
       companyName: companyName || "",
-      userType: "landlord",
+      userType,
       authMethod: "email",
       passwordHash,
       properties: [],
@@ -67,34 +92,29 @@ export async function POST(request: NextRequest) {
     // Create session immediately after registration
     const token = await createSession(
       String(result.insertedId),
-      email,
-      "landlord",
+      normalizedEmail,
+      userType,
       ipAddress,
       userAgent,
     );
 
-    return NextResponse.json(
-      {
-        success: true,
-        data: {
-          _id: result.insertedId,
-          name,
-          email,
-          phone,
-          companyName,
-          userType: "landlord",
-        },
-        token,
-        message: "Landlord registered successfully",
+    const response = NextResponse.json({
+      success: true,
+      data: {
+        _id: result.insertedId,
+        name,
+        email: normalizedEmail,
+        phone,
+        companyName,
+        userType,
+        role,
       },
-      {
-        headers: {
-          "Set-Cookie": `session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${7 * 24 * 60 * 60}`,
-        },
-      },
-    );
+      message: "Account registered successfully",
+    });
+    setSessionCookie(response, token);
+    return response;
   } catch (error) {
-    console.error("Error registering landlord:", error);
+    console.error("Error registering account:", error);
     return NextResponse.json(
       {
         success: false,

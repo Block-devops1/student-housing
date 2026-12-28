@@ -82,7 +82,7 @@ export interface Session {
   userId: string | ObjectId; // reference to User._id
   email: string;
   userType: "student" | "landlord";
-  token: string; // encrypted session token
+  token: string; // SHA-256 hash of the raw session token
   ipAddress: string;
   userAgent: string;
   expiresAt: Date;

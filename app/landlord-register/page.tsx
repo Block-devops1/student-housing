@@ -1,10 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { TERMS_AND_CONDITIONS, PRIVACY_POLICY } from "@/lib/termsAndPolicy";
-
-const landlordStorageKey = "studentHousingLandlord";
 
 export default function LandlordRegisterPage() {
   const router = useRouter();
@@ -21,13 +19,6 @@ export default function LandlordRegisterPage() {
   const [agreeToPrivacy, setAgreeToPrivacy] = useState(false);
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [activeTab, setActiveTab] = useState<"terms" | "privacy">("terms");
-
-  useEffect(() => {
-    const saved = localStorage.getItem(landlordStorageKey);
-    if (saved) {
-      router.push("/landlord-dashboard");
-    }
-  }, [router]);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -58,11 +49,11 @@ export default function LandlordRegisterPage() {
       phone,
       companyName,
       password,
-      userType: "landlord",
+      role: "seller",
     };
 
     try {
-      const response = await fetch("/api/landlord-register", {
+      const response = await fetch("/api/auth/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(landlordData),
@@ -70,9 +61,6 @@ export default function LandlordRegisterPage() {
 
       const result = await response.json();
       if (result.success) {
-        localStorage.setItem(landlordStorageKey, JSON.stringify(result.data));
-        localStorage.setItem("sessionToken", result.token);
-
         // Record agreement in audit trail (encrypted)
         try {
           await fetch("/api/agreements", {
@@ -94,9 +82,7 @@ export default function LandlordRegisterPage() {
         setStatusMessage(
           "Registration successful! Redirecting to dashboard...",
         );
-        setTimeout(() => {
-          router.push("/landlord-dashboard");
-        }, 1500);
+        router.replace("/landlord-dashboard");
       } else if (result.errors) {
         setStatusMessage(`❌ ${result.errors.join(", ")}`);
       } else {

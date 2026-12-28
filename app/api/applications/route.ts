@@ -1,16 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getMongoClient } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
+import { requireRole } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url);
-    const landlordId = searchParams.get("landlordId");
-
-    if (!landlordId) {
+    const session = await requireRole(request, "seller");
+    if (!session) {
       return NextResponse.json(
-        { success: false, message: "Landlord ID required" },
-        { status: 400 },
+        { success: false, message: "Seller authentication required" },
+        { status: 401 },
       );
     }
 
@@ -20,7 +19,10 @@ export async function GET(request: NextRequest) {
     // First get landlord's properties
     const properties = await db
       .collection("properties")
-      .find({ landlordId }, { projection: { _id: 1 } })
+      .find(
+        { landlordId: session.userId },
+        { projection: { _id: 1 } },
+      )
       .toArray();
     const propertyIds = properties.map((p) => p._id);
 
@@ -47,6 +49,14 @@ export async function GET(request: NextRequest) {
 
 export async function PATCH(request: NextRequest) {
   try {
+    const session = await requireRole(request, "seller");
+    if (!session) {
+      return NextResponse.json(
+        { success: false, message: "Seller authentication required" },
+        { status: 401 },
+      );
+    }
+
     const body = await request.json();
     const { id, status } = body;
 
@@ -56,14 +66,50 @@ export async function PATCH(request: NextRequest) {
         { status: 400 },
       );
     }
+    if (!ObjectId.isValid(id)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid application ID" },
+        { status: 400 },
+      );
+    }
 
     const client = await getMongoClient();
     const db = client.db(process.env.MONGODB_DB);
+    const applicationId = new ObjectId(id);
+    const application = await db
+      .collection("applications")
+      .findOne({ _id: applicationId });
+
+    if (!application) {
+      return NextResponse.json(
+        { success: false, message: "Application not found" },
+        { status: 404 },
+      );
+    }
+
+    if (!ObjectId.isValid(String(application.propertyId))) {
+      return NextResponse.json(
+        { success: false, message: "Application property is invalid" },
+        { status: 400 },
+      );
+    }
+
+    const ownsProperty = await db.collection("properties").findOne({
+      _id: new ObjectId(String(application.propertyId)),
+      landlordId: session.userId,
+    });
+
+    if (!ownsProperty) {
+      return NextResponse.json(
+        { success: false, message: "Application not found" },
+        { status: 404 },
+      );
+    }
 
     const result = await db
       .collection("applications")
       .updateOne(
-        { _id: new ObjectId(id) },
+        { _id: applicationId },
         { $set: { status, updatedAt: new Date() } },
       );
 

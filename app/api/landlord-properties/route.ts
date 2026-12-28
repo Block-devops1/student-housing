@@ -1,16 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getMongoClient } from "@/lib/mongodb";
 import { ObjectId } from "mongodb";
+import { requireRole } from "@/lib/auth";
 
 export async function GET(request: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url);
-    const landlordId = searchParams.get("landlordId");
-
-    if (!landlordId) {
+    const session = await requireRole(request, "seller");
+    if (!session) {
       return NextResponse.json(
-        { success: false, message: "Landlord ID required" },
-        { status: 400 },
+        { success: false, message: "Seller authentication required" },
+        { status: 401 },
       );
     }
 
@@ -18,7 +17,7 @@ export async function GET(request: NextRequest) {
     const db = client.db(process.env.MONGODB_DB);
     const properties = await db
       .collection("properties")
-      .find({ landlordId })
+      .find({ landlordId: session.userId })
       .toArray();
 
     return NextResponse.json({ success: true, data: properties });
@@ -38,6 +37,14 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const session = await requireRole(request, "seller");
+    if (!session) {
+      return NextResponse.json(
+        { success: false, message: "Seller authentication required" },
+        { status: 401 },
+      );
+    }
+
     const body = await request.json();
     const {
       title,
@@ -47,7 +54,6 @@ export async function POST(request: NextRequest) {
       bedrooms,
       bathrooms,
       amenities,
-      landlordId,
       availabilityDate,
       isActive,
     } = body;
@@ -59,14 +65,13 @@ export async function POST(request: NextRequest) {
       !address ||
       price === undefined ||
       bedrooms === undefined ||
-      bathrooms === undefined ||
-      !landlordId
+      bathrooms === undefined
     ) {
       return NextResponse.json(
         {
           success: false,
           message:
-            "Missing required fields. Title, description, address, price, bedrooms, bathrooms, and landlordId are required.",
+            "Missing required fields. Title, description, address, price, bedrooms, and bathrooms are required.",
         },
         { status: 400 },
       );
@@ -129,7 +134,7 @@ export async function POST(request: NextRequest) {
       bedrooms: numBedrooms,
       bathrooms: numBathrooms,
       amenities: amenities || [],
-      landlordId,
+      landlordId: session.userId,
       images: [],
       availabilityDate: availabilityDate
         ? new Date(availabilityDate)
@@ -161,6 +166,14 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const session = await requireRole(request, "seller");
+    if (!session) {
+      return NextResponse.json(
+        { success: false, message: "Seller authentication required" },
+        { status: 401 },
+      );
+    }
+
     const body = await request.json();
     const { id } = body;
 
@@ -170,13 +183,19 @@ export async function DELETE(request: NextRequest) {
         { status: 400 },
       );
     }
+    if (!ObjectId.isValid(id)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid property ID" },
+        { status: 400 },
+      );
+    }
 
     const client = await getMongoClient();
     const db = client.db(process.env.MONGODB_DB);
 
     const result = await db
       .collection("properties")
-      .deleteOne({ _id: new ObjectId(id) });
+      .deleteOne({ _id: new ObjectId(id), landlordId: session.userId });
 
     if (result.deletedCount === 0) {
       return NextResponse.json(

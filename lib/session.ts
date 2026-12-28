@@ -2,9 +2,14 @@ import { getMongoClient } from "./mongodb";
 import { ObjectId } from "mongodb";
 import { Session } from "./types";
 import crypto from "crypto";
-import { encryptData, decryptData } from "./encryption";
 
-const SESSION_DURATION = 7 * 24 * 60 * 60 * 1000; // 7 days in milliseconds
+export const SESSION_COOKIE_NAME = "session";
+export const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+const SESSION_DURATION = SESSION_MAX_AGE_SECONDS * 1000;
+
+function hashToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
 
 export async function createSession(
   userId: string,
@@ -18,13 +23,11 @@ export async function createSession(
     const db = client.db(process.env.MONGODB_DB);
 
     const token = crypto.randomBytes(32).toString("hex");
-    const encryptedToken = encryptData(token);
-
     const session: Session = {
       userId,
       email,
       userType,
-      token: encryptedToken,
+      token: hashToken(token),
       ipAddress,
       userAgent,
       expiresAt: new Date(Date.now() + SESSION_DURATION),
@@ -41,67 +44,31 @@ export async function createSession(
 }
 
 export async function verifySession(token: string): Promise<Session | null> {
-  try {
-    const client = await getMongoClient();
-    const db = client.db(process.env.MONGODB_DB);
+  const client = await getMongoClient();
+  const db = client.db(process.env.MONGODB_DB);
+  const session = await db.collection<Session>("sessions").findOne({
+    token: hashToken(token),
+    expiresAt: { $gt: new Date() },
+  });
 
-    // Get all sessions and check token manually (since tokens are encrypted)
-    const sessions = await db
-      .collection<Session>("sessions")
-      .find({ expiresAt: { $gt: new Date() } })
-      .limit(1000) // Safety limit
-      .toArray();
+  if (!session || !ObjectId.isValid(String(session.userId))) return null;
 
-    for (const session of sessions) {
-      try {
-        const decryptedToken = decryptData(session.token);
-        if (decryptedToken === token) {
-          return session;
-        }
-      } catch {
-        continue;
-      }
-    }
+  const user = await db.collection("users").findOne({
+    _id: new ObjectId(String(session.userId)),
+    userType: session.userType,
+  });
 
-    return null;
-  } catch (error) {
-    console.error("Error verifying session:", error);
-    return null;
-  }
+  return user ? session : null;
 }
 
 export async function deleteSession(token: string): Promise<boolean> {
-  try {
-    const client = await getMongoClient();
-    const db = client.db(process.env.MONGODB_DB);
+  const client = await getMongoClient();
+  const db = client.db(process.env.MONGODB_DB);
+  const result = await db
+    .collection<Session>("sessions")
+    .deleteOne({ token: hashToken(token) });
 
-    // Find all sessions and delete the matching one
-    const sessions = await db
-      .collection<Session>("sessions")
-      .find({})
-      .toArray();
-
-    for (const session of sessions) {
-      try {
-        const decryptedToken = decryptData(session.token);
-        if (decryptedToken === token && session._id) {
-          const idFilter =
-            typeof session._id === "string"
-              ? new ObjectId(session._id)
-              : session._id;
-          await db.collection("sessions").deleteOne({ _id: idFilter });
-          return true;
-        }
-      } catch {
-        continue;
-      }
-    }
-
-    return false;
-  } catch (error) {
-    console.error("Error deleting session:", error);
-    return false;
-  }
+  return result.deletedCount > 0;
 }
 
 export async function cleanupExpiredSessions(): Promise<number> {

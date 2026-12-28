@@ -1,9 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-
-const landlordStorageKey = "studentHousingLandlord";
 
 export default function LandlordLoginPage() {
   const router = useRouter();
@@ -12,13 +10,6 @@ export default function LandlordLoginPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
-
-  useEffect(() => {
-    const saved = localStorage.getItem(landlordStorageKey);
-    if (saved) {
-      router.push("/landlord-dashboard");
-    }
-  }, [router]);
 
   const handleLogin = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -35,18 +26,14 @@ export default function LandlordLoginPage() {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, role: "seller" }),
       });
 
       const result = await response.json();
 
       if (result.success) {
-        localStorage.setItem(landlordStorageKey, JSON.stringify(result.data));
-        localStorage.setItem("sessionToken", result.token);
         setStatusMessage("✓ Login successful! Redirecting...");
-        setTimeout(() => {
-          router.push("/landlord-dashboard");
-        }, 1500);
+        router.replace("/landlord-dashboard");
       } else {
         setStatusMessage(`❌ ${result.message || "Login failed"}`);
       }

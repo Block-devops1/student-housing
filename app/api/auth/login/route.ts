@@ -4,13 +4,27 @@ import { getMongoClient } from "@/lib/mongodb";
 import { verifyPassword } from "@/lib/password";
 import { createSession } from "@/lib/session";
 import { User } from "@/lib/types";
+import { setSessionCookie } from "@/lib/auth";
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { email, password } = body;
+    if (body.role !== undefined && !["buyer", "seller"].includes(body.role)) {
+      return NextResponse.json(
+        { success: false, message: "Invalid account role" },
+        { status: 400 },
+      );
+    }
+    const role = body.role === "buyer" ? "buyer" : "seller";
+    const userType = role === "seller" ? "landlord" : "student";
 
-    if (!email || !password) {
+    if (
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !email.trim() ||
+      !password
+    ) {
       return NextResponse.json(
         { success: false, message: "Email and password required" },
         { status: 400 },
@@ -21,9 +35,13 @@ export async function POST(request: NextRequest) {
     const db = client.db(process.env.MONGODB_DB);
 
     // Find user by email
+    const escapedEmail = email.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const user = await db
       .collection<User>("users")
-      .findOne({ email, userType: "landlord" });
+      .findOne({
+        email: { $regex: `^${escapedEmail}$`, $options: "i" },
+        userType,
+      });
 
     if (!user) {
       return NextResponse.json(
@@ -54,7 +72,7 @@ export async function POST(request: NextRequest) {
     const token = await createSession(
       String(user._id),
       user.email,
-      "landlord",
+      userType,
       ipAddress,
       userAgent,
     );
@@ -71,19 +89,13 @@ export async function POST(request: NextRequest) {
     const userWithoutPassword = { ...user };
     delete userWithoutPassword.passwordHash;
 
-    return NextResponse.json(
-      {
-        success: true,
-        message: "Login successful",
-        data: userWithoutPassword,
-        token,
-      },
-      {
-        headers: {
-          "Set-Cookie": `session=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${7 * 24 * 60 * 60}`,
-        },
-      },
-    );
+    const response = NextResponse.json({
+      success: true,
+      message: "Login successful",
+      data: { ...userWithoutPassword, role },
+    });
+    setSessionCookie(response, token);
+    return response;
   } catch (error) {
     console.error("Error logging in:", error);
     return NextResponse.json(

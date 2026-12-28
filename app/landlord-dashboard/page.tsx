@@ -48,8 +48,6 @@ const amenityOptions = [
   "parking",
   "furnished",
 ];
-const landlordStorageKey = "studentHousingLandlord";
-
 export default function LandlordDashboard() {
   const router = useRouter();
   const [landlordData, setLandlordData] = useState<LandlordData | null>(null);
@@ -71,41 +69,54 @@ export default function LandlordDashboard() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    const saved = localStorage.getItem(landlordStorageKey);
-    if (!saved) {
-      router.push("/landlord-register");
-      return;
+    let isCurrent = true;
+    localStorage.removeItem("sessionToken");
+    localStorage.removeItem("studentHousingLandlord");
+
+    async function loadDashboard() {
+      try {
+        const accountResponse = await fetch("/api/auth/me");
+        if (!accountResponse.ok) {
+          router.replace("/landlord-login");
+          return;
+        }
+
+        const accountResult = await accountResponse.json();
+        if (accountResult.data?.role !== "seller") {
+          router.replace("/");
+          return;
+        }
+        if (!isCurrent) return;
+
+        setLandlordData(accountResult.data);
+        const [propertiesResponse, applicationsResponse] = await Promise.all([
+          fetch("/api/landlord-properties"),
+          fetch("/api/applications"),
+        ]);
+        if (!propertiesResponse.ok || !applicationsResponse.ok) {
+          throw new Error("Unable to load seller dashboard data.");
+        }
+
+        const [propertiesResult, applicationsResult] = await Promise.all([
+          propertiesResponse.json(),
+          applicationsResponse.json(),
+        ]);
+        if (!isCurrent) return;
+        if (propertiesResult.success) setProperties(propertiesResult.data);
+        if (applicationsResult.success) setApplications(applicationsResult.data);
+      } catch (error) {
+        console.error("Error fetching seller dashboard:", error);
+        if (isCurrent) setStatusMessage("Unable to load dashboard data.");
+      } finally {
+        if (isCurrent) setIsLoading(false);
+      }
     }
 
-    try {
-      const data = JSON.parse(saved);
-      setLandlordData(data);
-      fetchLandlordData(data._id || data.email);
-    } catch (error) {
-      console.error("Error reading landlord data:", error);
-      router.push("/landlord-register");
-    }
+    void loadDashboard();
+    return () => {
+      isCurrent = false;
+    };
   }, [router]);
-
-  const fetchLandlordData = async (landlordId: string) => {
-    setIsLoading(true);
-    try {
-      const [propertiesRes, applicationsRes] = await Promise.all([
-        fetch(`/api/landlord-properties?landlordId=${landlordId}`),
-        fetch(`/api/applications?landlordId=${landlordId}`),
-      ]);
-
-      const propertiesData = await propertiesRes.json();
-      const applicationsData = await applicationsRes.json();
-
-      if (propertiesData.success) setProperties(propertiesData.data);
-      if (applicationsData.success) setApplications(applicationsData.data);
-    } catch (error) {
-      console.error("Error fetching landlord data:", error);
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   const toggleAmenity = (amenity: string) => {
     setSelectedAmenities((current) =>
@@ -152,7 +163,6 @@ export default function LandlordDashboard() {
       bedrooms: Number(bedrooms),
       bathrooms: Number(bathrooms),
       amenities: selectedAmenities,
-      landlordId: landlordData._id || landlordData.email,
       availabilityDate: availabilityDate || new Date().toISOString(),
       isActive: true,
       images: [],
@@ -245,8 +255,9 @@ export default function LandlordDashboard() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem(landlordStorageKey);
-    router.push("/");
+    void fetch("/api/auth/logout", { method: "POST" }).finally(() => {
+      router.replace("/");
+    });
   };
 
   if (isLoading) {
