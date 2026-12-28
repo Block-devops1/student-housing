@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { TERMS_AND_CONDITIONS, PRIVACY_POLICY } from "@/lib/termsAndPolicy";
 
 interface Property {
@@ -29,9 +29,29 @@ const amenitiesOptions = [
   "parking",
   "furnished",
 ];
-const profileStorageKey = "studentHousingProfile";
+
+interface BuyerAccount {
+  _id?: string;
+  name: string;
+  email: string;
+  role: "buyer";
+}
+
+interface BuyerPreferences {
+  maxPrice?: number;
+  minBedrooms?: number;
+  preferredAmenities?: string[];
+  preferredLocation?: string;
+}
 
 export default function StudentProfilePage() {
+  const [account, setAccount] = useState<BuyerAccount | null>(null);
+  const [isCheckingAccount, setIsCheckingAccount] = useState(true);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [authPassword, setAuthPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -53,38 +73,6 @@ export default function StudentProfilePage() {
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [activeTab, setActiveTab] = useState<"terms" | "privacy">("terms");
 
-  useEffect(() => {
-    const rawProfile = localStorage.getItem(profileStorageKey);
-    if (!rawProfile) return;
-
-    try {
-      const profile = JSON.parse(rawProfile);
-      if (profile?.name) setName(profile.name);
-      if (profile?.email) setEmail(profile.email);
-      if (profile?.phone) setPhone(profile.phone);
-      if (profile?.university) setUniversity(profile.university);
-      if (profile?.preferences?.preferredLocation)
-        setPreferredLocation(profile.preferences.preferredLocation);
-      if (typeof profile?.preferences?.maxPrice === "number")
-        setMaxPrice(String(profile.preferences.maxPrice));
-      if (typeof profile?.preferences?.minBedrooms === "number")
-        setMinBedrooms(String(profile.preferences.minBedrooms));
-      if (Array.isArray(profile?.preferences?.preferredAmenities))
-        setPreferredAmenities(profile.preferences.preferredAmenities);
-
-      // Mark checkboxes as checked if profile was previously saved
-      setAgreeToTerms(true);
-      setAgreeToPrivacy(true);
-
-      // Only fetch recommendations if boxes are already agreed
-      fetchRecommendations();
-    } catch (error) {
-      console.error("Error loading saved profile:", error);
-    }
-  // Initial saved-profile load runs once on mount.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const toggleAmenity = (amenity: string) => {
     setPreferredAmenities((current) =>
       current.includes(amenity)
@@ -93,12 +81,21 @@ export default function StudentProfilePage() {
     );
   };
 
-  const fetchRecommendations = async () => {
+  const fetchRecommendations = useCallback(async (savedPreferences?: BuyerPreferences) => {
+    const location = savedPreferences?.preferredLocation ?? preferredLocation;
+    const budget = savedPreferences?.maxPrice === undefined
+      ? maxPrice
+      : String(savedPreferences.maxPrice);
+    const bedrooms = savedPreferences?.minBedrooms === undefined
+      ? minBedrooms
+      : String(savedPreferences.minBedrooms);
+    const amenities = savedPreferences?.preferredAmenities ?? preferredAmenities;
+
     if (
-      !preferredLocation &&
-      !maxPrice &&
-      !minBedrooms &&
-      preferredAmenities.length === 0
+      !location &&
+      !budget &&
+      !bedrooms &&
+      amenities.length === 0
     ) {
       return;
     }
@@ -106,11 +103,11 @@ export default function StudentProfilePage() {
     setRecommendationMessage("Loading recommended properties...");
 
     const params = new URLSearchParams();
-    if (preferredLocation.trim()) params.set("city", preferredLocation.trim());
-    if (maxPrice.trim()) params.set("maxPrice", maxPrice.trim());
-    if (minBedrooms.trim()) params.set("minBedrooms", minBedrooms.trim());
-    if (preferredAmenities.length > 0)
-      params.set("amenities", preferredAmenities.join(","));
+    if (location.trim()) params.set("city", location.trim());
+    if (budget.trim()) params.set("maxPrice", budget.trim());
+    if (bedrooms.trim()) params.set("minBedrooms", bedrooms.trim());
+    if (amenities.length > 0)
+      params.set("amenities", amenities.join(","));
 
     try {
       const response = await fetch(`/api/properties?${params.toString()}`);
@@ -131,6 +128,159 @@ export default function StudentProfilePage() {
       setRecommendedProperties([]);
       setRecommendationMessage("Unable to load recommendations right now.");
     }
+  }, [maxPrice, minBedrooms, preferredAmenities, preferredLocation]);
+
+  const loadBuyerProfile = useCallback(async (buyerAccount: BuyerAccount) => {
+    const response = await fetch("/api/student-profile");
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.message || "Unable to load buyer profile.");
+    }
+
+    const profile = result.data;
+    setName(profile.name || buyerAccount.name);
+    setEmail(profile.email || buyerAccount.email);
+    setPhone(profile.phone || "");
+    setUniversity(profile.university || "");
+    setPreferredLocation(profile.preferences?.preferredLocation || "");
+    setMaxPrice(
+      typeof profile.preferences?.maxPrice === "number"
+        ? String(profile.preferences.maxPrice)
+        : "200000",
+    );
+    setMinBedrooms(
+      typeof profile.preferences?.minBedrooms === "number"
+        ? String(profile.preferences.minBedrooms)
+        : "1",
+    );
+    setPreferredAmenities(
+      Array.isArray(profile.preferences?.preferredAmenities)
+        ? profile.preferences.preferredAmenities
+        : [],
+    );
+
+    const agreementsResponse = await fetch(
+      `/api/agreements?email=${encodeURIComponent(buyerAccount.email)}`,
+    );
+    if (agreementsResponse.ok) {
+      const agreementsResult = await agreementsResponse.json();
+      const latestAgreement = agreementsResult.data?.[0];
+      if (latestAgreement) {
+        setAgreeToTerms(latestAgreement.agreedToTerms === true);
+        setAgreeToPrivacy(latestAgreement.agreedToPrivacy === true);
+      }
+    }
+
+    await fetchRecommendations(profile.preferences);
+  }, [fetchRecommendations]);
+
+  useEffect(() => {
+    let isCurrent = true;
+
+    async function checkBuyerSession() {
+      try {
+        const response = await fetch("/api/auth/me");
+        if (response.status === 401) return;
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || "Unable to verify your account.");
+        }
+        if (result.data.role !== "buyer") {
+          setAuthMessage("Sign out of the current account to use a buyer account.");
+          return;
+        }
+
+        const buyerAccount = result.data as BuyerAccount;
+        if (!isCurrent) return;
+        setAccount(buyerAccount);
+        await loadBuyerProfile(buyerAccount);
+      } catch (error) {
+        console.error("Error checking buyer session:", error);
+        if (isCurrent) {
+          setAuthMessage(
+            error instanceof Error ? error.message : "Unable to verify account.",
+          );
+        }
+      } finally {
+        if (isCurrent) setIsCheckingAccount(false);
+      }
+    }
+
+    void checkBuyerSession();
+    return () => {
+      isCurrent = false;
+    };
+  }, [loadBuyerProfile]);
+
+  const handleAuthentication = async (
+    event: React.FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    setAuthMessage(null);
+
+    if (authMode === "register" && authPassword !== confirmPassword) {
+      setAuthMessage("Passwords do not match.");
+      return;
+    }
+
+    setIsAuthenticating(true);
+    try {
+      const response = await fetch(
+        authMode === "register" ? "/api/auth/register" : "/api/auth/login",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(authMode === "register" ? { name: name.trim() } : {}),
+            email: email.trim(),
+            password: authPassword,
+            role: "buyer",
+          }),
+        },
+      );
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.errors?.join(" ") ||
+            result.message ||
+            "Unable to authenticate account.",
+        );
+      }
+
+      const buyerAccount = result.data as BuyerAccount;
+      setAccount(buyerAccount);
+      setAuthPassword("");
+      setConfirmPassword("");
+      await loadBuyerProfile(buyerAccount);
+    } catch (error) {
+      setAuthMessage(
+        error instanceof Error ? error.message : "Unable to authenticate account.",
+      );
+    } finally {
+      setIsAuthenticating(false);
+      setIsCheckingAccount(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      const response = await fetch("/api/auth/logout", { method: "POST" });
+      if (!response.ok) throw new Error("Unable to sign out right now.");
+      setAccount(null);
+      setName("");
+      setEmail("");
+      setPhone("");
+      setUniversity("");
+      setPreferredLocation("");
+      setPreferredAmenities([]);
+      setAgreeToTerms(false);
+      setAgreeToPrivacy(false);
+      setRecommendedProperties([]);
+    } catch (error) {
+      setStatusMessage(
+        error instanceof Error ? error.message : "Unable to sign out.",
+      );
+    }
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -148,7 +298,6 @@ export default function StudentProfilePage() {
 
     const payload = {
       name,
-      email,
       phone,
       university,
       preferences: {
@@ -167,34 +316,32 @@ export default function StudentProfilePage() {
       });
 
       const result = await response.json();
-      if (result.success) {
-        localStorage.setItem(profileStorageKey, JSON.stringify(payload));
-
-        // Record agreement in audit trail (encrypted)
-        try {
-          await fetch("/api/agreements", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              email,
-              name,
-              userType: "student",
-              agreedToTerms: agreeToTerms,
-              agreedToPrivacy: agreeToPrivacy,
-            }),
-          });
-        } catch (error) {
-          console.error("Failed to record agreement:", error);
-          // Don't block profile save if agreement recording fails
-        }
-
-        setStatusMessage(
-          "Profile saved successfully. You can now browse matched property listings.",
-        );
-        await fetchRecommendations();
-      } else {
-        setStatusMessage(result.message || "Failed to save profile.");
+      if (!response.ok || !result.success) {
+        throw new Error(result.message || "Failed to save profile.");
       }
+
+      const agreementResponse = await fetch("/api/agreements", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email,
+          name,
+          userType: "student",
+          agreedToTerms: agreeToTerms,
+          agreedToPrivacy: agreeToPrivacy,
+        }),
+      });
+      if (!agreementResponse.ok) {
+        setStatusMessage(
+          "Profile saved, but we couldn't record your agreement. Please try saving again.",
+        );
+        return;
+      }
+
+      setStatusMessage(
+        "Profile saved successfully. You can now browse matched property listings.",
+      );
+      await fetchRecommendations(payload.preferences);
     } catch (error) {
       setStatusMessage(
         "An unexpected error occurred while saving your profile.",
@@ -205,17 +352,165 @@ export default function StudentProfilePage() {
     }
   };
 
+  if (isCheckingAccount) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50">
+        <p className="text-slate-600">Checking your account...</p>
+      </main>
+    );
+  }
+
+  if (!account) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12">
+        <section className="w-full max-w-md space-y-6 rounded-3xl bg-white p-8 shadow-lg">
+          <div>
+            <h1 className="text-3xl font-semibold text-slate-900">
+              {authMode === "register" ? "Create buyer account" : "Buyer sign in"}
+            </h1>
+            <p className="mt-2 text-slate-600">
+              Sign in to manage your profile and saved housing preferences.
+            </p>
+          </div>
+
+          <form onSubmit={handleAuthentication} className="space-y-4">
+            {authMode === "register" && (
+              <label className="block">
+                <span className="text-sm font-medium text-slate-700">
+                  Full name
+                </span>
+                <input
+                  required
+                  autoComplete="name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  className="mt-2 w-full rounded-2xl border border-slate-200 px-4 py-3"
+                />
+              </label>
+            )}
+            <label className="block">
+              <span className="text-sm font-medium text-slate-700">Email</span>
+              <input
+                required
+                autoComplete="email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                className="mt-2 w-full rounded-2xl border border-slate-200 px-4 py-3"
+              />
+            </label>
+            <label className="block">
+              <span className="text-sm font-medium text-slate-700">
+                Password
+              </span>
+              <input
+                required
+                autoComplete={
+                  authMode === "register" ? "new-password" : "current-password"
+                }
+                type="password"
+                value={authPassword}
+                onChange={(event) => setAuthPassword(event.target.value)}
+                className="mt-2 w-full rounded-2xl border border-slate-200 px-4 py-3"
+              />
+            </label>
+            {authMode === "register" && (
+              <>
+                <label className="block">
+                  <span className="text-sm font-medium text-slate-700">
+                    Confirm password
+                  </span>
+                  <input
+                    required
+                    autoComplete="new-password"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(event) => setConfirmPassword(event.target.value)}
+                    className="mt-2 w-full rounded-2xl border border-slate-200 px-4 py-3"
+                  />
+                </label>
+                <p className="text-sm text-slate-500">
+                  Use at least 10 characters, including uppercase, lowercase,
+                  a number, and one of !@#$%^&*.
+                </p>
+              </>
+            )}
+
+            {authMessage && (
+              <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+                {authMessage}
+              </p>
+            )}
+            {statusMessage && (
+              <p role="alert" className="rounded-xl bg-red-50 p-3 text-sm text-red-700">
+                {statusMessage}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={isAuthenticating}
+              className="w-full rounded-2xl bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+            >
+              {isAuthenticating
+                ? "Please wait..."
+                : authMode === "register"
+                  ? "Create account"
+                  : "Sign in"}
+            </button>
+          </form>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAuthMode(authMode === "login" ? "register" : "login");
+              setAuthMessage(null);
+            }}
+            className="w-full text-center text-sm font-medium text-blue-700 hover:text-blue-800"
+          >
+            {authMode === "login"
+              ? "New here? Create a buyer account"
+              : "Already have an account? Sign in"}
+          </button>
+
+          {authMessage?.includes("Sign out of the current account") && (
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="w-full text-center text-sm text-slate-600 underline"
+            >
+              Sign out of current account
+            </button>
+          )}
+        </section>
+      </main>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 py-12">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="mb-8 rounded-3xl bg-white p-8 shadow-lg">
-          <h1 className="text-3xl font-semibold text-slate-900 mb-2">
-            Student Profile
-          </h1>
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-3xl bg-white p-8 shadow-lg">
+          <div>
+            <h1 className="text-3xl font-semibold text-slate-900 mb-2">
+              Buyer Profile
+            </h1>
           <p className="text-slate-600">
             Save your housing preferences and get recommendations from our
             Nigerian property listings.
           </p>
+          </div>
+          {authMessage && (
+            <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-700">
+              {authMessage}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="rounded-xl border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
+          >
+            Sign out
+          </button>
         </div>
 
         <div className="grid gap-10 lg:grid-cols-[1fr_0.9fr]">
@@ -245,9 +540,8 @@ export default function StudentProfilePage() {
                   </span>
                   <input
                     value={email}
-                    onChange={(event) => setEmail(event.target.value)}
                     type="email"
-                    placeholder="you@example.com"
+                    readOnly
                     className="mt-2 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100"
                   />
                 </label>

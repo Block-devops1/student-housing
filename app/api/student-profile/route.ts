@@ -1,92 +1,135 @@
-import { NextRequest } from 'next/server';
-import { getStudentProfileByEmail, upsertStudentProfile } from '@/lib/users';
+import { ObjectId } from "mongodb";
+import { NextRequest, NextResponse } from "next/server";
+import { requireRole } from "@/lib/auth";
+import { getMongoClient } from "@/lib/mongodb";
 
 export async function GET(request: NextRequest) {
   try {
-    const { searchParams } = new URL(request.url);
-    const email = searchParams.get('email');
-
-    if (!email) {
-      return new Response(JSON.stringify({
-        success: false,
-        message: 'Email query parameter is required.',
-      }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json' },
-      });
+    const session = await requireRole(request, "buyer");
+    if (!session) {
+      return NextResponse.json(
+        { success: false, message: "Buyer authentication required." },
+        { status: 401 },
+      );
     }
 
-    const profile = await getStudentProfileByEmail(email);
+    const client = await getMongoClient();
+    const db = client.db(process.env.MONGODB_DB);
+    const user = await db.collection("users").findOne(
+      {
+        _id: new ObjectId(String(session.userId)),
+        userType: "student",
+      },
+      {
+        projection: {
+          _id: 1,
+          name: 1,
+          email: 1,
+          phone: 1,
+          university: 1,
+          preferences: 1,
+        },
+      },
+    );
 
-    if (!profile) {
-      return new Response(JSON.stringify({
-        success: false,
-        message: 'Student profile not found.',
-      }), {
-        status: 404,
-        headers: { 'Content-Type': 'application/json' },
-      });
+    if (!user) {
+      return NextResponse.json(
+        { success: false, message: "Buyer profile not found." },
+        { status: 404 },
+      );
     }
 
-    return new Response(JSON.stringify({
+    return NextResponse.json({
       success: true,
-      data: profile,
-    }), {
-      headers: { 'Content-Type': 'application/json' },
+      data: { ...user, _id: String(user._id) },
     });
   } catch (error) {
-    console.error('Error fetching student profile:', error);
-    return new Response(JSON.stringify({
-      success: false,
-      message: 'Unable to load student profile.',
-      error: error instanceof Error ? error.message : 'Unknown error',
-    }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    console.error("Error fetching buyer profile:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to load buyer profile." },
+      { status: 500 },
+    );
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-
-    const { name, email, phone, university, preferences } = body;
-
-    if (!name || !email) {
-      return new Response(JSON.stringify({
-        success: false,
-        message: 'Name and email are required.',
-      }), {
-        status: 400,
-        headers: { 'Content-Type': 'application/json' },
-      });
+    const session = await requireRole(request, "buyer");
+    if (!session) {
+      return NextResponse.json(
+        { success: false, message: "Buyer authentication required." },
+        { status: 401 },
+      );
     }
 
-    await upsertStudentProfile({
-      name,
-      email,
-      phone,
-      userType: 'student',
-      university,
-      preferences,
-    });
+    const body = await request.json();
+    const { name, phone, university, preferences } = body;
 
-    return new Response(JSON.stringify({
+    if (
+      typeof name !== "string" ||
+      !name.trim() ||
+      (phone !== undefined && typeof phone !== "string") ||
+      (university !== undefined && typeof university !== "string") ||
+      !preferences ||
+      typeof preferences !== "object" ||
+      Array.isArray(preferences) ||
+      !Number.isFinite(Number(preferences.maxPrice)) ||
+      Number(preferences.maxPrice) < 0 ||
+      !Number.isInteger(Number(preferences.minBedrooms)) ||
+      Number(preferences.minBedrooms) < 0 ||
+      !Array.isArray(preferences.preferredAmenities) ||
+      !preferences.preferredAmenities.every(
+        (amenity: unknown) => typeof amenity === "string",
+      ) ||
+      (preferences.preferredLocation !== undefined &&
+        typeof preferences.preferredLocation !== "string")
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Invalid profile details." },
+        { status: 400 },
+      );
+    }
+
+    const client = await getMongoClient();
+    const db = client.db(process.env.MONGODB_DB);
+    const result = await db.collection("users").updateOne(
+      {
+        _id: new ObjectId(String(session.userId)),
+        userType: "student",
+      },
+      {
+        $set: {
+          name: name.trim(),
+          phone: phone?.trim() || "",
+          university: university?.trim() || "",
+          preferences: {
+            maxPrice: Number(preferences.maxPrice),
+            minBedrooms: Number(preferences.minBedrooms),
+            preferredAmenities: preferences.preferredAmenities,
+            preferredLocation:
+              preferences.preferredLocation?.trim() || "",
+          },
+          updatedAt: new Date(),
+        },
+      },
+    );
+
+    if (result.matchedCount === 0) {
+      return NextResponse.json(
+        { success: false, message: "Buyer profile not found." },
+        { status: 404 },
+      );
+    }
+
+    return NextResponse.json({
       success: true,
-      message: 'Student profile saved successfully.',
-    }), {
-      headers: { 'Content-Type': 'application/json' },
+      message: "Buyer profile saved successfully.",
     });
   } catch (error) {
-    console.error('Error saving student profile:', error);
-    return new Response(JSON.stringify({
-      success: false,
-      message: 'Unable to save student profile.',
-      error: error instanceof Error ? error.message : 'Unknown error',
-    }), {
-      status: 500,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    console.error("Error saving buyer profile:", error);
+    return NextResponse.json(
+      { success: false, message: "Unable to save buyer profile." },
+      { status: 500 },
+    );
   }
 }

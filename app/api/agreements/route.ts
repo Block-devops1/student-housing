@@ -32,14 +32,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (userType === "landlord") {
-      const session = await requireRole(request, "seller");
-      if (!session || session.email.toLowerCase() !== email.trim().toLowerCase()) {
-        return NextResponse.json(
-          { success: false, message: "Seller account access required" },
-          { status: 403 },
-        );
-      }
+    const role = userType === "landlord" ? "seller" : "buyer";
+    const session = await requireRole(request, role);
+    if (!session || session.email.toLowerCase() !== email.trim().toLowerCase()) {
+      return NextResponse.json(
+        { success: false, message: "Account access required" },
+        { status: 403 },
+      );
     }
 
     // Get IP and user agent from request
